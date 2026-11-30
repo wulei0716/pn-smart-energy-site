@@ -525,8 +525,9 @@ function renderMap(){
   const cityOff={'杭州临安':[-14,-4,'end'],'杭州富阳':[0,22,'middle'],'杭州萧山':[8,22,'start'],'宁波慈溪':[10,-6,'start'],'苏州吴江':[12,4,'start'],'镇江丹阳':[10,-8,'start'],'马鞍山含山':[14,4,'start']};
   let labels=Object.values(clusters).map(c=>{ const lat=c.lat/c.n, lon=c.lon/c.n; const o=cityOff[c.city.zh]||[10,-8,'start'];
     return `<text class="city" x="${(X(lon)+o[0]).toFixed(1)}" y="${(Y(lat)+o[1]).toFixed(1)}" text-anchor="${o[2]}">${c.city[lang]} <tspan class="n">×${c.n} · ${(c.cap/1000).toFixed(1)} MW</tspan></text>`; }).join('');
+  let pulses=P.slice(0,2).map((p,i)=>`<circle class="pulse-ring" cx="${X(p.lon).toFixed(1)}" cy="${Y(p.lat).toFixed(1)}" r="7" style="animation-delay:${i*1.4}s"/>`).join('');
   let dots=P.map((p,i)=>{ const r=(4+Math.sqrt(p.cap)/6).toFixed(1); return `<circle class="plant${filter!=='all'&&p.prov!==filter?' dim':''}" data-i="${i}" cx="${X(p.lon).toFixed(1)}" cy="${Y(p.lat).toFixed(1)}" r="${r}" fill="${PROV_COLOR[p.prov]}"><title>${p[lang].name} · ${fmtCap(p.cap)} kWp</title></circle>`; }).join('');
-  el.innerHTML=`<div class="title"><b>${lang==='zh'?'电站分布':'Plant locations'}</b><span>${lang==='zh'?'圆点大小按装机容量':'Dot size by capacity'}</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${lang==='zh'?'电站分布示意图':'Schematic plant location map'}">${g}${refs}${dots}${labels}</svg><div class="cap">${lang==='zh'?'按经纬度示意，非精确地理边界':'Positions by coordinates; schematic, not a boundary map'}</div>`;
+  el.innerHTML=`<div class="title"><b>${lang==='zh'?'电站分布':'Plant locations'}</b><span>${lang==='zh'?'圆点大小按装机容量':'Dot size by capacity'}</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${lang==='zh'?'电站分布示意图':'Schematic plant location map'}">${g}${refs}${pulses}${dots}${labels}</svg><div class="cap">${lang==='zh'?'按经纬度示意，非精确地理边界':'Positions by coordinates; schematic, not a boundary map'}</div>`;
   el.querySelectorAll('.plant').forEach(c=>{
     c.addEventListener('click',()=>openProject(+c.dataset.i));
     c.addEventListener('mouseenter',()=>{ const k=document.querySelector(`#grid [data-i="${c.dataset.i}"]`); if(k) k.classList.add('hot'); const b=document.querySelector(`#bar [data-i="${c.dataset.i}"]`); if(b) b.classList.add('hot'); });
@@ -693,17 +694,143 @@ function observeReveals(){
   });
 }
 
+/* ---------------- Scroll progress laser + subtle hero parallax ---------------- */
+const progressBar = document.createElement('div');
+progressBar.className = 'scroll-progress';
+progressBar.setAttribute('aria-hidden', 'true');
+document.body.appendChild(progressBar);
+
+function updateScrollFX(){
+  const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+  const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
+  progressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+  if(!reducedMotion){
+    const hbg = document.querySelector('.hero .hero-bg');
+    if(hbg && window.scrollY < window.innerHeight * 1.2){
+      hbg.style.transform = `scale(1.04) translate3d(0, ${(window.scrollY * 0.14).toFixed(1)}px, 0)`;
+    }
+  }
+}
+window.addEventListener('scroll', updateScrollFX, {passive:true});
+updateScrollFX();
+
+/* ---------------- Hero ambient energy-grid canvas ---------------- */
+function initHeroCanvas(){
+  if(reducedMotion) return;
+  const hero = document.querySelector('.hero');
+  if(!hero || hero.querySelector('.hero-canvas')) return;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'hero-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  hero.insertBefore(canvas, hero.firstChild);
+  const ctx = canvas.getContext('2d');
+  if(!ctx) return;
+
+  let w=0, h=0, nodes=[], raf=0, active=true;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  function resize(){
+    const r = hero.getBoundingClientRect();
+    w = Math.max(1, r.width); h = Math.max(1, r.height);
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const count = Math.min(34, Math.max(14, Math.floor(w / 46)));
+    nodes = Array.from({length:count}, (_,i)=>({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      vx: (Math.random() - 0.5) * 0.28,
+      vy: (Math.random() - 0.5) * 0.22,
+      r: 1.2 + Math.random() * 1.4,
+      emerald: i % 5 === 0
+    }));
+  }
+  resize();
+  window.addEventListener('resize', resize, {passive:true});
+
+  const heroIO = new IntersectionObserver(entries=>{
+    active = entries[0].isIntersecting;
+    if(active && !raf) raf = requestAnimationFrame(tick);
+  }, {threshold:0});
+  heroIO.observe(hero);
+
+  function tick(){
+    raf = 0;
+    if(!active) return;
+    ctx.clearRect(0, 0, w, h);
+    for(let i=0;i<nodes.length;i++){
+      const a = nodes[i];
+      a.x += a.vx; a.y += a.vy;
+      if(a.x < 0 || a.x > w) a.vx *= -1;
+      if(a.y < 0 || a.y > h) a.vy *= -1;
+      for(let j=i+1;j<nodes.length;j++){
+        const b = nodes[j];
+        const dx = a.x - b.x, dy = a.y - b.y;
+        const dist = Math.hypot(dx, dy);
+        if(dist < 150){
+          const alpha = (1 - dist / 150) * 0.18;
+          ctx.strokeStyle = a.emerald ? `rgba(16,185,129,${alpha.toFixed(3)})` : `rgba(56,189,248,${alpha.toFixed(3)})`;
+          ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = a.emerald ? 'rgba(52,211,153,0.65)' : 'rgba(125,211,252,0.58)';
+      ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.fill();
+    }
+    raf = requestAnimationFrame(tick);
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+/* ---------------- Eased telemetry number count-up ---------------- */
+function initCounters(){
+  if(reducedMotion || !('IntersectionObserver' in window)) return;
+  const els = document.querySelectorAll('.hero-ledger .v, .esg-stats .v, .mfg-stats .v, .capstrip .v, .ir-stats .v');
+  const io = new IntersectionObserver(entries=>{
+    entries.forEach(en=>{
+      if(!en.isIntersecting) return;
+      const el = en.target;
+      io.unobserve(el);
+      if(el.dataset.counted) return;
+      const tn = [...el.childNodes].find(n=>n.nodeType===3 && n.textContent.trim());
+      if(!tn) return;
+      const raw = tn.textContent.trim();
+      const m = raw.match(/^([^0-9]*)([0-9][0-9,]*(?:\.[0-9]+)?)(.*)$/);
+      if(!m) return;
+      const prefix = m[1], numStr = m[2], suffix = m[3];
+      const target = parseFloat(numStr.replace(/,/g, ''));
+      if(!isFinite(target) || target === 0) return;
+      const dec = (numStr.split('.')[1] || '').length;
+      const hasComma = numStr.includes(',');
+      el.dataset.counted = '1';
+      const dur = 760, t0 = performance.now();
+      function step(now){
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        const val = target * eased;
+        const formatted = hasComma
+          ? val.toLocaleString('en-US', {minimumFractionDigits:dec, maximumFractionDigits:dec})
+          : val.toFixed(dec);
+        tn.textContent = prefix + (p >= 1 ? numStr : formatted) + suffix;
+        if(p < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    });
+  }, {threshold:0.25});
+  els.forEach(el=>io.observe(el));
+}
+
 /* ---------------- Init ---------------- */
 if(SPA){ MAINS.forEach(m=>{ m.hidden = m.dataset.page!=='index'; }); }
 applyLang(lang);
 markNav(); onScroll(); toTopVis();
 route();
 observeReveals();
+initHeroCanvas();
+initCounters();
 const _origRenderGrid = renderGrid;
 const _origRenderProducts = renderProducts;
 const _origRenderShowcase = renderShowcase;
 const _origRenderNews = renderNews;
 // Re-bind spotlights/reveals after dynamic re-renders
 document.querySelectorAll('#filters .chip, [data-set-lang]').forEach(el=>el.addEventListener('click',()=>setTimeout(observeReveals, 20)));
-document.addEventListener('click', e=>{ if(e.target && e.target.closest && e.target.closest('#ptabs button')) setTimeout(observeReveals, 20); });
+document.addEventListener('click', e=>{ if(e.target && e.target.closest && e.target.closest('#ptabs button')) setTimeout(()=>{ observeReveals(); initCounters(); }, 20); });
 })();
