@@ -621,9 +621,89 @@ function route(){
 }
 window.addEventListener('hashchange',route);
 
+/* ---------------- Theme switcher (dark-first obsidian + crisp light) ---------------- */
+const THEME_KEY = 'pn-theme';
+let theme = 'dark';
+try{ const saved=localStorage.getItem(THEME_KEY); if(saved==='light'||saved==='dark') theme=saved; }catch(e){}
+function applyTheme(next){
+  theme = next;
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.setAttribute('content', theme==='dark' ? '#060A13' : '#F6F8FC');
+  const btn = $('themeBtn');
+  if(btn) btn.setAttribute('aria-label', theme==='dark' ? (lang==='zh'?'切换浅色模式':'Switch to light mode') : (lang==='zh'?'切换深色模式':'Switch to dark mode'));
+  try{ localStorage.setItem(THEME_KEY, theme); }catch(e){}
+}
+const navRight = document.querySelector('.nav-right');
+if(navRight && !$('themeBtn')){
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'themeBtn';
+  btn.className = 'theme-btn';
+  btn.innerHTML = '<svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+  btn.addEventListener('click',()=>applyTheme(theme==='dark'?'light':'dark'));
+  navRight.insertBefore(btn, navRight.firstChild);
+}
+applyTheme(theme);
+
+/* ---------------- Mouse-tracking spotlight on cards ---------------- */
+const SPOT_SEL = '.tile, .card, .pitem, .pcard, .us-card, .pillar, .irlinks a, .panel';
+function bindSpotlights(){
+  document.querySelectorAll(SPOT_SEL).forEach(el=>el.classList.add('spot-card'));
+}
+document.addEventListener('pointermove', e=>{
+  const el = e.target && e.target.closest ? e.target.closest('.spot-card') : null;
+  if(!el) return;
+  const r = el.getBoundingClientRect();
+  el.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+  el.style.setProperty('--my', (e.clientY - r.top) + 'px');
+}, {passive:true});
+
+/* ---------------- Scroll-triggered staggered reveal ---------------- */
+const REVEAL_SEL = '.section-head, .intro-grid > *, .us-card, .tile, .showcase > a, .pitem, .panel, .pillar, .card, .pcard, .news-item, .irlinks a, .person, .timeline li, .esg-stats > div, .offices > div, .contact-cta';
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let revealIO = null;
+if(!reducedMotion && 'IntersectionObserver' in window){
+  revealIO = new IntersectionObserver(entries=>{
+    entries.forEach(en=>{
+      if(en.isIntersecting){
+        en.target.classList.add('in');
+        revealIO.unobserve(en.target);
+      }
+    });
+  }, {threshold:0.08, rootMargin:'0px 0px -36px 0px'});
+}
+function observeReveals(){
+  bindSpotlights();
+  const els = document.querySelectorAll(REVEAL_SEL);
+  els.forEach((el, idx)=>{
+    if(el.classList.contains('in')) return;
+    if(reducedMotion || !revealIO){
+      el.classList.add('in');
+      return;
+    }
+    el.classList.add('reveal');
+    el.style.setProperty('--d', ((idx % 4) * 55) + 'ms');
+    const r = el.getBoundingClientRect();
+    if(r.top < window.innerHeight * 0.96){
+      el.classList.add('in');
+    } else {
+      revealIO.observe(el);
+    }
+  });
+}
+
 /* ---------------- Init ---------------- */
 if(SPA){ MAINS.forEach(m=>{ m.hidden = m.dataset.page!=='index'; }); }
 applyLang(lang);
 markNav(); onScroll(); toTopVis();
 route();
+observeReveals();
+const _origRenderGrid = renderGrid;
+const _origRenderProducts = renderProducts;
+const _origRenderShowcase = renderShowcase;
+const _origRenderNews = renderNews;
+// Re-bind spotlights/reveals after dynamic re-renders
+document.querySelectorAll('#filters .chip, [data-set-lang]').forEach(el=>el.addEventListener('click',()=>setTimeout(observeReveals, 20)));
+document.addEventListener('click', e=>{ if(e.target && e.target.closest && e.target.closest('#ptabs button')) setTimeout(observeReveals, 20); });
 })();
